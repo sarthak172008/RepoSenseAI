@@ -182,7 +182,10 @@ export default function App() {
       const response = await fetch('/api/analyze', {
         method: 'POST',
         credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
         body: JSON.stringify({ repoUrl: trimmed, mode: targetMode }),
       });
 
@@ -193,9 +196,29 @@ export default function App() {
       if (err instanceof ApiClientError && err.canProvideToken) {
         setCanProvideToken(true);
       }
-      setError(
-        err instanceof Error ? err.message : 'Unable to analyze repository.',
-      );
+      if (err instanceof TypeError) {
+        // Network-level failure (e.g. proxy timeout, dropped connection, or unreachable server)
+        let healthOk = false;
+        try {
+          const healthRes = await fetch('/api/health', {
+            credentials: 'same-origin',
+            headers: { Accept: 'application/json' },
+          });
+          healthOk = healthRes.ok;
+        } catch {
+          healthOk = false;
+        }
+
+        setError(
+          healthOk
+            ? 'The connection to /api/analyze was interrupted before the response completed (this can happen on very large repositories or temporary network drops). Please click Analyze Repository to retry.'
+            : 'Unable to reach the backend API server (/api/health failed). Ensure the full-stack server is running on port 3000 and refresh the preview.',
+        );
+      } else {
+        setError(
+          err instanceof Error ? err.message : 'Unable to analyze repository.',
+        );
+      }
     } finally {
       window.clearTimeout(stageTimer);
       setLoading(false);

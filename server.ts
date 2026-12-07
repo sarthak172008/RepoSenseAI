@@ -36,12 +36,79 @@ import type {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT) || 3000;
+function resolvePort(): number {
+  const portFlagIdx = process.argv.indexOf('--port');
+  if (portFlagIdx !== -1 && process.argv[portFlagIdx + 1]) {
+    const cliPort = Number(process.argv[portFlagIdx + 1]);
+    if (!Number.isNaN(cliPort) && cliPort > 0) return cliPort;
+  }
+  const envPort = Number(process.env.PORT);
+  if (!Number.isNaN(envPort) && envPort > 0) return envPort;
+  return 3000;
+}
+
+const PORT = resolvePort();
+
+function isAllowedCorsOrigin(origin: string, req: Request): boolean {
+  try {
+    const parsed = new URL(origin);
+    const host = parsed.host.toLowerCase();
+    const expectedHost = (req.get('x-forwarded-host') || req.get('host') || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    if (expectedHost && host === expectedHost) return true;
+
+    const appUrl = process.env.APP_URL?.trim();
+    if (appUrl) {
+      try {
+        if (new URL(appUrl).host.toLowerCase() === host) return true;
+      } catch {
+        // Ignore invalid APP_URL
+      }
+    }
+
+    if (
+      parsed.hostname === 'localhost' ||
+      parsed.hostname === '127.0.0.1'
+    ) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function toSafeApiErrorStatus(status: number): number {
+  // AI Studio's nginx proxy intercepts 403, 502, 503, 504 with HTML pages.
+  // Map them to safe JSON-preserving status codes on /api/* responses.
+  if (status === 403) return 422;
+  if (status === 502 || status === 503 || status === 504) return 500;
+  return status;
+}
 
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '2mb' }));
+
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    const origin = req.get('origin');
+    if (origin && isAllowedCorsOrigin(origin, req)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept, X-Requested-With');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
+  app.use(express.json({ limit: '4mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ ok: true });
@@ -82,7 +149,7 @@ async function startServer() {
       });
     } catch (err) {
       if (err instanceof GitHubServiceError) {
-        res.status(err.status).json({
+        res.status(toSafeApiErrorStatus(err.status)).json({
           error: err.message,
           rateLimited: err.rateLimited,
           canProvideToken: err.canProvideToken,
@@ -115,7 +182,7 @@ async function startServer() {
       res.json({ metadata });
     } catch (err) {
       if (err instanceof GitHubServiceError) {
-        res.status(err.status).json({
+        res.status(toSafeApiErrorStatus(err.status)).json({
           error: err.message,
           rateLimited: err.rateLimited,
           canProvideToken: err.canProvideToken,
@@ -152,7 +219,7 @@ async function startServer() {
       });
     } catch (err) {
       if (err instanceof GitHubServiceError) {
-        res.status(err.status).json({
+        res.status(toSafeApiErrorStatus(err.status)).json({
           error: err.message,
           rateLimited: err.rateLimited,
           canProvideToken: err.canProvideToken,
@@ -204,7 +271,7 @@ async function startServer() {
       res.json({ analysis });
     } catch (err) {
       if (err instanceof GeminiServiceError) {
-        res.status(err.status).json({ error: err.message });
+        res.status(toSafeApiErrorStatus(err.status)).json({ error: err.message });
         return;
       }
       const message = err instanceof Error ? err.message : 'Unexpected server error.';
@@ -242,7 +309,7 @@ async function startServer() {
       });
     } catch (err) {
       if (err instanceof GitHubServiceError) {
-        res.status(err.status).json({
+        res.status(toSafeApiErrorStatus(err.status)).json({
           error: err.message,
           rateLimited: err.rateLimited,
           canProvideToken: err.canProvideToken,
@@ -250,7 +317,7 @@ async function startServer() {
         return;
       }
       if (err instanceof GeminiServiceError) {
-        res.status(err.status).json({ error: err.message });
+        res.status(toSafeApiErrorStatus(err.status)).json({ error: err.message });
         return;
       }
       const message = err instanceof Error ? err.message : 'Unexpected server error.';
@@ -310,7 +377,7 @@ async function startServer() {
       });
     } catch (err) {
       if (err instanceof GitHubServiceError) {
-        res.status(err.status).json({
+        res.status(toSafeApiErrorStatus(err.status)).json({
           error: err.message,
           rateLimited: err.rateLimited,
           canProvideToken: err.canProvideToken,
@@ -318,7 +385,7 @@ async function startServer() {
         return;
       }
       if (err instanceof GeminiServiceError) {
-        res.status(err.status).json({ error: err.message });
+        res.status(toSafeApiErrorStatus(err.status)).json({ error: err.message });
         return;
       }
       const message = err instanceof Error ? err.message : 'Unexpected server error.';
@@ -373,7 +440,7 @@ async function startServer() {
       res.json({ answer });
     } catch (err) {
       if (err instanceof GitHubServiceError || err instanceof GeminiServiceError) {
-        res.status(err.status).json({ error: err.message });
+        res.status(toSafeApiErrorStatus(err.status)).json({ error: err.message });
         return;
       }
       const message = err instanceof Error ? err.message : 'Unexpected server error.';
@@ -427,9 +494,12 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`RepoSense AI server listening on http://0.0.0.0:${PORT}`);
   });
+  server.requestTimeout = 180000;
+  server.keepAliveTimeout = 65000;
+  server.headersTimeout = 66000;
 }
 
 startServer().catch((err) => {

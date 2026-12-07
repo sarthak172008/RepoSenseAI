@@ -660,7 +660,7 @@ export async function fetchGitHubFolderTree(
       const segs = e.path.split('/');
       return !segs.some((s, idx) => idx < segs.length - 1 && IGNORED_DIRS.has(s));
     })
-    .slice(0, 1200)
+    .slice(0, 800)
     .map((e) => ({
       path: e.path,
       type: e.type,
@@ -705,11 +705,11 @@ export async function fetchRepositoryContext(
     .filter((entry) => !isIgnoredPath(entry.path) && (entry.size ?? 0) <= 180000)
     .sort((a, b) => scoreFileForSampling(b) - scoreFileForSampling(a));
 
-  const filesToFetch = candidateFiles.slice(0, 18);
+  const filesToFetch = candidateFiles.slice(0, 14);
 
   const sampledFiles: SampledFile[] = [];
-  let totalCharsBudget = 44000;
-  const BATCH_SIZE = 5;
+  let totalCharsBudget = 26000;
+  const BATCH_SIZE = 7;
 
   let rateLimitFailure: GitHubServiceError | null = null;
 
@@ -720,7 +720,7 @@ export async function fetchRepositoryContext(
         const isReadmeOrManifest = PRIORITY_MANIFESTS.has(
           entry.path.split('/').pop()?.toLowerCase() ?? '',
         );
-        const perFileCap = isReadmeOrManifest ? 6500 : 3800;
+        const perFileCap = isReadmeOrManifest ? 4500 : 2800;
         const fetched = await fetchSingleFileContent(
           metadata.owner,
           metadata.name,

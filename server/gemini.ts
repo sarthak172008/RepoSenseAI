@@ -117,7 +117,7 @@ function buildRepositoryPromptContext(
   sampledFiles: SampledFile[],
 ): string {
   const treePreview = tree
-    .slice(0, 260)
+    .slice(0, 160)
     .map((e) => `${e.type === 'tree' ? '[DIR]' : '[FILE]'} ${e.path}`)
     .join('\n');
 
@@ -377,6 +377,7 @@ export async function analyzeRepositoryWithGemini(
     `5. For setupGuide, extract actual install and run commands observed in README or manifest scripts (e.g. package.json scripts, pyproject.toml, Makefile). If commands are not explicitly present, note that clearly.`,
     `6. Current primary tone preference: ${mode === 'beginner' ? 'Beginner-friendly, clear, approachable explanations alongside complete technical accuracy' : 'Senior-engineer depth, precise architectural terminology, and concrete trade-offs'}. Still populate both beginnerGuide and advancedInsights thoroughly.`,
     `7. For suggestedQuestions, generate 4 crisp, specific questions a developer would ask about this exact repository.`,
+    `8. Keep descriptions crisp and high-signal (1-2 sentences per field, 4-6 items per array) so the analysis completes quickly and remains easy to scan.`,
   ].join('\n');
 
   try {
