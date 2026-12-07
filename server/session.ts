@@ -3,55 +3,61 @@ import type { Request, Response } from 'express';
 
 const SESSION_COOKIE_NAME = 'reposense_gh_sid';
 const SESSION_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
-const MAX_SESSIONS = 1000;
 
 // Ephemeral fallback secret per process when SESSION_SECRET env var is unset
 const SESSION_SIGNING_KEY =
   process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
 
-interface SessionEntry {
-  token: string;
-  expiresAt: number;
+const SESSION_AES_KEY = crypto
+  .createHash('sha256')
+  .update(SESSION_SIGNING_KEY)
+  .digest();
+
+function encryptSessionToken(token: string): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', SESSION_AES_KEY, iv);
+  const payload = JSON.stringify({
+    t: token,
+    exp: Date.now() + SESSION_TTL_MS,
+  });
+  const encrypted = Buffer.concat([cipher.update(payload, 'utf8'), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  return `v1.${iv.toString('base64url')}.${authTag.toString('base64url')}.${encrypted.toString('base64url')}`;
 }
 
-const tokenSessions = new Map<string, SessionEntry>();
+function decryptSessionToken(rawValue: string): string | undefined {
+  const parts = rawValue.split('.');
+  if (parts.length !== 4 || parts[0] !== 'v1') return undefined;
 
-function pruneExpiredSessions(): void {
-  const now = Date.now();
-  for (const [sid, entry] of tokenSessions.entries()) {
-    if (entry.expiresAt <= now) {
-      tokenSessions.delete(sid);
+  try {
+    const iv = Buffer.from(parts[1], 'base64url');
+    const authTag = Buffer.from(parts[2], 'base64url');
+    const ciphertext = Buffer.from(parts[3], 'base64url');
+
+    if (iv.length !== 12 || authTag.length !== 16 || ciphertext.length === 0) {
+      return undefined;
     }
+
+    const decipher = crypto.createDecipheriv('aes-256-gcm', SESSION_AES_KEY, iv);
+    decipher.setAuthTag(authTag);
+    const decrypted = Buffer.concat([
+      decipher.update(ciphertext),
+      decipher.final(),
+    ]).toString('utf8');
+
+    const parsed = JSON.parse(decrypted) as { t?: unknown; exp?: unknown };
+    if (
+      typeof parsed.t !== 'string' ||
+      typeof parsed.exp !== 'number' ||
+      parsed.exp <= Date.now()
+    ) {
+      return undefined;
+    }
+
+    return parsed.t;
+  } catch {
+    return undefined;
   }
-}
-
-function signSessionId(sid: string): string {
-  const sig = crypto
-    .createHmac('sha256', SESSION_SIGNING_KEY)
-    .update(sid)
-    .digest('hex');
-  return `${sid}.${sig}`;
-}
-
-function verifySignedSessionId(rawValue: string): string | null {
-  const dotIdx = rawValue.indexOf('.');
-  if (dotIdx <= 0) return null;
-  const sid = rawValue.slice(0, dotIdx);
-  const sig = rawValue.slice(dotIdx + 1);
-  if (!/^[a-f0-9]{48}$/.test(sid) || !/^[a-f0-9]{64}$/.test(sig)) {
-    return null;
-  }
-
-  const expectedSig = crypto
-    .createHmac('sha256', SESSION_SIGNING_KEY)
-    .update(sid)
-    .digest('hex');
-
-  const sigBuf = Buffer.from(sig, 'hex');
-  const expectedBuf = Buffer.from(expectedSig, 'hex');
-  if (sigBuf.length !== expectedBuf.length) return null;
-  if (!crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
-  return sid;
 }
 
 function parseCookies(cookieHeader: string | undefined): Record<string, string> {
@@ -96,23 +102,11 @@ function buildCookieHeader(
   return parts.join('; ');
 }
 
-export function getSessionIdFromRequest(req: Request): string | null {
+export function getSessionTokenFromRequest(req: Request): string | undefined {
   const cookies = parseCookies(req.headers.cookie);
   const raw = cookies[SESSION_COOKIE_NAME];
-  if (!raw) return null;
-  return verifySignedSessionId(raw);
-}
-
-export function getSessionTokenFromRequest(req: Request): string | undefined {
-  pruneExpiredSessions();
-  const sid = getSessionIdFromRequest(req);
-  if (!sid) return undefined;
-  const entry = tokenSessions.get(sid);
-  if (!entry || entry.expiresAt <= Date.now()) {
-    tokenSessions.delete(sid);
-    return undefined;
-  }
-  return entry.token;
+  if (!raw) return undefined;
+  return decryptSessionToken(raw);
 }
 
 export function setSessionToken(
@@ -120,32 +114,14 @@ export function setSessionToken(
   res: Response,
   token: string,
 ): void {
-  pruneExpiredSessions();
-  if (tokenSessions.size >= MAX_SESSIONS) {
-    const oldestKey = tokenSessions.keys().next().value;
-    if (oldestKey) tokenSessions.delete(oldestKey);
-  }
-
-  const existingSid = getSessionIdFromRequest(req);
-  const sid = existingSid ?? crypto.randomBytes(24).toString('hex');
-
-  tokenSessions.set(sid, {
-    token,
-    expiresAt: Date.now() + SESSION_TTL_MS,
-  });
-
-  const signed = signSessionId(sid);
+  const encrypted = encryptSessionToken(token);
   res.setHeader(
     'Set-Cookie',
-    buildCookieHeader(signed, Math.floor(SESSION_TTL_MS / 1000), isHttpsRequest(req)),
+    buildCookieHeader(encrypted, Math.floor(SESSION_TTL_MS / 1000), isHttpsRequest(req)),
   );
 }
 
 export function clearSessionToken(req: Request, res: Response): void {
-  const sid = getSessionIdFromRequest(req);
-  if (sid) {
-    tokenSessions.delete(sid);
-  }
   res.setHeader('Set-Cookie', buildCookieHeader('', 0, isHttpsRequest(req)));
 }
 

@@ -4,7 +4,7 @@ import type {
   RepoMetadata,
   SampledFile,
   TreeEntry,
-} from '../src/types/repo.ts';
+} from '../src/types/repo.js';
 
 export class GitHubServiceError extends Error {
   status: number;

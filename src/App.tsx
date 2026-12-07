@@ -212,7 +212,7 @@ export default function App() {
         setError(
           healthOk
             ? 'The connection to /api/analyze was interrupted before the response completed (this can happen on very large repositories or temporary network drops). Please click Analyze Repository to retry.'
-            : 'Unable to reach the backend API server (/api/health failed). Ensure the full-stack server is running on port 3000 and refresh the preview.',
+            : 'Unable to reach the backend API server (/api/health failed). Ensure the API server or Vercel serverless function is running and refresh the page.',
         );
       } else {
         setError(

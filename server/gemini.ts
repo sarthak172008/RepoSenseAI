@@ -8,7 +8,7 @@ import type {
   RepoMetadata,
   SampledFile,
   TreeEntry,
-} from '../src/types/repo.ts';
+} from '../src/types/repo.js';
 
 export class GeminiServiceError extends Error {
   status: number;
@@ -24,7 +24,9 @@ function getAiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     throw new GeminiServiceError(
-      'GEMINI_API_KEY is not configured. Please check the Settings > Secrets panel.',
+      process.env.VERCEL
+        ? 'GEMINI_API_KEY is not configured. Add GEMINI_API_KEY in Vercel Project Settings > Environment Variables.'
+        : 'GEMINI_API_KEY is not configured. Please check the Settings > Secrets panel or your .env file.',
       500,
     );
   }
@@ -91,13 +93,15 @@ function handleGeminiError(err: unknown): never {
 
   if (lower.includes('api_key_invalid') || lower.includes('permission_denied') || lower.includes('403')) {
     throw new GeminiServiceError(
-      'Gemini API authentication failed. Please verify your GEMINI_API_KEY in the Settings > Secrets panel.',
+      process.env.VERCEL
+        ? 'Gemini API authentication failed. Please verify GEMINI_API_KEY in Vercel Project Settings > Environment Variables.'
+        : 'Gemini API authentication failed. Please verify your GEMINI_API_KEY in the Settings > Secrets panel.',
       403,
     );
   }
   if (lower.includes('resource_exhausted') || lower.includes('429') || lower.includes('quota')) {
     throw new GeminiServiceError(
-      'Gemini API quota limit reached. Please wait a moment or check your billing/quota in Settings > Secrets.',
+      'Gemini API quota limit reached. Please wait a moment or check your Gemini API billing and quota.',
       429,
     );
   }
