@@ -1,0 +1,6 @@
+{
+  "name": "RepoSense AI",
+  "description": "AI-powered GitHub repository analyzer that explains project architecture, tech stack, folder structure, and execution flow using Gemini.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
